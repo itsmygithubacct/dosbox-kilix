@@ -1,6 +1,6 @@
 # Main Makefile for DOSBox-X
 
-EXTRA_DIST = autogen.sh
+EXTRA_DIST = autogen.sh README.terminal-output.md scripts/run-dosbox-terminal.sh
 SUBDIRS = src include
 
 if MACOSX

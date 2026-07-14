@@ -36,6 +36,7 @@
 #include <output/output_surface.h>
 #include <output/output_ttf.h>
 #include <output/output_direct3d11.h>
+#include <output/output_terminal.h>
 
 #if C_METAL
 void OUTPUT_Metal_Select();
@@ -117,6 +118,11 @@ std::string GetDefaultOutput() {
 
 void change_output(int output) {
     GFX_Stop();
+#if C_TERMINAL
+    if (sdl.desktop.type == SCREEN_TERMINAL ||
+        sdl.desktop.type == SCREEN_KITTY)
+        OUTPUT_TERMINAL_Shutdown();
+#endif
     Section * sec = control->GetSection("sdl");
     Section_prop * section=static_cast<Section_prop *>(sec);
     sdl.overscan_width=(unsigned int)section->Get_int("overscan");
@@ -195,6 +201,14 @@ void change_output(int output) {
         LOG_MSG("change_output: Metal");
         OUTPUT_Metal_Select();
         metal_init();
+        break;
+#endif
+#if C_TERMINAL
+    case 15:
+        OUTPUT_TERMINAL_Select();
+        break;
+    case 16:
+        OUTPUT_KITTY_Select();
         break;
 #endif
     default:
@@ -462,6 +476,18 @@ bool toOutput(const char *what) {
         reset = true;
 #endif
     }
+#if C_TERMINAL
+    else if (!strcmp(what,"terminal")) {
+        if (sdl.desktop.want_type == SCREEN_TERMINAL) return false;
+        change_output(15);
+        reset = true;
+    }
+    else if (!strcmp(what,"kitty")) {
+        if (sdl.desktop.want_type == SCREEN_KITTY) return false;
+        change_output(16);
+        reset = true;
+    }
+#endif
 #if C_DIRECT3D && defined(C_SDL2)
     else if(!strcmp(what, "direct3d11")) {
         if(sdl.desktop.want_type == SCREEN_DIRECT3D11)

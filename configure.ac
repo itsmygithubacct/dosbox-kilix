@@ -604,6 +604,36 @@ fi
 
 AM_CONDITIONAL([C_GAMELINK], [test "x$C_GAMELINK" = x1])
 
+AH_TEMPLATE(C_TERMINAL,[Define to 1 to enable ANSI and Kitty terminal output modes])
+AC_ARG_ENABLE(terminal,
+  AS_HELP_STRING([--enable-terminal],[Enable POSIX terminal output modes (ANSI and Kitty; SDL2 only)]),
+  enable_terminal=$enableval,enable_terminal=no)
+AS_CASE([$enable_terminal],
+  [yes|no], [],
+  [AC_MSG_ERROR([bad value '$enable_terminal' for --enable-terminal; use yes or no])])
+AC_MSG_CHECKING(whether terminal output is enabled)
+C_TERMINAL=0
+if test "x$enable_terminal" = xyes; then
+  case "$host_os" in
+    mingw*|cygwin*|msys*|os2*)
+      AC_MSG_ERROR([terminal output requires a POSIX host])
+      ;;
+    *)
+      if test "x$SDL_STRING" = "xSDL2"; then
+        AC_MSG_RESULT(yes)
+        C_TERMINAL=1
+        AC_DEFINE(C_TERMINAL,1)
+      else
+        AC_MSG_ERROR([terminal output requires an SDL2 build])
+      fi
+      ;;
+  esac
+else
+  AC_MSG_RESULT(no)
+fi
+
+AM_CONDITIONAL([C_TERMINAL], [test "x$C_TERMINAL" = x1])
+
 dnl FEATURE: Whether to use OpenGL
 AH_TEMPLATE(C_OPENGL,[Define to 1 to use opengl display output support])
 AC_ARG_ENABLE(opengl,AC_HELP_STRING([--disable-opengl],[Disable opengl support]),enable_opengl=$enableval,enable_opengl=yes)
