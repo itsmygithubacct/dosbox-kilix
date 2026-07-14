@@ -7,10 +7,15 @@ SUBDIRS += direct3d
 endif
 
 noinst_LIBRARIES = liboutput.a
+noinst_HEADERS = output_terminal.h
 liboutput_a_SOURCES = output_direct3d.cpp output_opengl.cpp output_surface.cpp output_tools.cpp output_tools_xbrz.cpp output_ttf.cpp output_direct3d11.cpp
 
 if C_GAMELINK
 liboutput_a_SOURCES += output_gamelink.cpp
+endif
+
+if C_TERMINAL
+liboutput_a_SOURCES += output_terminal.cpp
 endif
 
 if C_METAL

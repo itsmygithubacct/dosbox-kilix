@@ -369,6 +369,27 @@ void MAPPER_CheckEvent(SDL_Event * event), MAPPER_CheckKeyboardLayout(), MAPPER_
 bool isDBCSCP(), InitCodePage();
 
 SDL_Block sdl;
+
+static bool IsTerminalOutput()
+{
+#if C_TERMINAL
+    return sdl.desktop.type == SCREEN_TERMINAL ||
+           sdl.desktop.type == SCREEN_KITTY;
+#else
+    return false;
+#endif
+}
+
+static bool WantsTerminalOutput()
+{
+#if C_TERMINAL
+    return sdl.desktop.want_type == SCREEN_TERMINAL ||
+           sdl.desktop.want_type == SCREEN_KITTY;
+#else
+    return false;
+#endif
+}
+
 Bitu frames = 0;
 unsigned int page=0;
 unsigned int hostkeyalt=0;
@@ -1345,6 +1366,11 @@ bool systemmessagebox(char const * aTitle, char const * aMessage, char const * a
 
 bool CheckQuit(void) {
 #if !defined(HX_DOS)
+    // A terminal backend cannot display SDL confirmation dialogs, especially
+    // with the dummy video driver used over SSH. Its explicit quit shortcut
+    // and handled termination signals must therefore remain deterministic.
+    if (IsTerminalOutput()) return true;
+
     Section_prop *section = static_cast<Section_prop *>(control->GetSection("dosbox"));
     std::string warn = section->Get_string("quit warning");
     bool quit = section->Get_bool("allow quit after warning");
@@ -2273,6 +2299,13 @@ Bitu GFX_SetSize(Bitu width, Bitu height, Bitu flags, double scalex, double scal
             break;
 #endif
 
+#if C_TERMINAL
+        case SCREEN_TERMINAL:
+        case SCREEN_KITTY:
+            retFlags = OUTPUT_TERMINAL_SetSize();
+            break;
+#endif
+
 #if C_DIRECT3D
         case SCREEN_DIRECT3D:
             retFlags = OUTPUT_DIRECT3D_SetSize();
@@ -2785,7 +2818,8 @@ void CaptureMouseNotify(bool capture)
 }
 
 static void CaptureMouse(bool pressed) {
-    if (!pressed || is_paused || sdl.desktop.want_type == SCREEN_GAMELINK)
+    if (!pressed || is_paused || sdl.desktop.want_type == SCREEN_GAMELINK ||
+        WantsTerminalOutput())
         return;
 
     CaptureMouseNotify();
@@ -3146,7 +3180,8 @@ void GFX_SwitchFullScreen(void)
 }
 
 static void SwitchFullScreen(bool pressed) {
-    if (!pressed || sdl.desktop.want_type == SCREEN_GAMELINK)
+    if (!pressed || sdl.desktop.want_type == SCREEN_GAMELINK ||
+        WantsTerminalOutput())
         return;
 
     GFX_LosingFocus();
@@ -3253,6 +3288,12 @@ bool GFX_StartUpdate(uint8_t* &pixels,Bitu &pitch)
 #if C_GAMELINK
         case SCREEN_GAMELINK:
             return OUTPUT_GAMELINK_StartUpdate(pixels, pitch);
+#endif
+
+#if C_TERMINAL
+        case SCREEN_TERMINAL:
+        case SCREEN_KITTY:
+            return OUTPUT_TERMINAL_StartUpdate(pixels, pitch);
 #endif
 
 #if C_DIRECT3D
@@ -3370,6 +3411,13 @@ switch_type:
             break;
 #endif
 
+#if C_TERMINAL
+        case SCREEN_TERMINAL:
+        case SCREEN_KITTY:
+            OUTPUT_TERMINAL_EndUpdate(changedLines);
+            break;
+#endif
+
 #if C_DIRECT3D
         case SCREEN_DIRECT3D:
             OUTPUT_DIRECT3D_EndUpdate(changedLines);
@@ -3457,6 +3505,12 @@ Bitu GFX_GetRGB(uint8_t red, uint8_t green, uint8_t blue) {
             return (((unsigned long)blue <<  0ul) | ((unsigned long)green <<  8ul) | ((unsigned long)red << 16ul)) | (255ul << 24ul);
 #endif
 
+#if C_TERMINAL
+        case SCREEN_TERMINAL:
+        case SCREEN_KITTY:
+            return (((unsigned long)blue <<  0ul) | ((unsigned long)green <<  8ul) | ((unsigned long)red << 16ul)) | (255ul << 24ul);
+#endif
+
 #if C_DIRECT3D
         case SCREEN_DIRECT3D:
 #if defined(C_SDL2)
@@ -3523,6 +3577,12 @@ static void GUI_ShutDown(Section * /*sec*/) {
 #if defined(MACOSX) && defined(C_SDL2) && C_METAL
         case SCREEN_METAL:
             OUTPUT_Metal_Shutdown();
+            break;
+#endif
+#if C_TERMINAL
+        case SCREEN_TERMINAL:
+        case SCREEN_KITTY:
+            OUTPUT_TERMINAL_Shutdown();
             break;
 #endif
         default:
@@ -3753,6 +3813,13 @@ static void GUI_StartUp() {
 
     Section_prop * section=static_cast<Section_prop *>(control->GetSection("sdl"));
     assert(section != NULL);
+    const std::string configured_output = section->Get_string("output");
+#if C_TERMINAL
+    const bool configured_terminal_output = configured_output == "terminal" ||
+                                            configured_output == "kitty";
+#else
+    const bool configured_terminal_output = false;
+#endif
 
     maximize = section->Get_bool("maximize");
 
@@ -3897,7 +3964,9 @@ static void GUI_StartUp() {
         sdl.desktop.full.height=height;
     }
     sdl.mouse.autoenable=section->Get_bool("autolock");
-    if (!sdl.mouse.autoenable && sdl.desktop.want_type != SCREEN_GAMELINK) SDL_ShowCursor(SDL_DISABLE);
+    if (!sdl.mouse.autoenable && sdl.desktop.want_type != SCREEN_GAMELINK &&
+        !configured_terminal_output && !WantsTerminalOutput())
+        SDL_ShowCursor(SDL_DISABLE);
     sdl.mouse.autolock=false;
 
     const std::string feedback = section->Get_string("autolock_feedback");
@@ -3982,7 +4051,8 @@ static void GUI_StartUp() {
     item->set_text("Quit from DOSBox-X");
 #endif
 
-    if (sdl.desktop.want_type != SCREEN_GAMELINK) {
+    if (sdl.desktop.want_type != SCREEN_GAMELINK &&
+        !configured_terminal_output && !WantsTerminalOutput()) {
         MAPPER_AddHandler(CaptureMouse,MK_f10,MMOD1,"capmouse","Capture mouse", &item); /* KEEP: Most DOSBox-X users may have muscle memory for this */
         item->set_text("Capture mouse");
     }
@@ -4023,7 +4093,8 @@ static void GUI_StartUp() {
     pause_menu_item_tag = mainMenu.get_item("mapper_pause").get_master_id() + DOSBoxMenu::nsMenuMinimumID;
 #endif
 
-    if (sdl.desktop.want_type != SCREEN_GAMELINK) {
+    if (sdl.desktop.want_type != SCREEN_GAMELINK &&
+        !configured_terminal_output && !WantsTerminalOutput()) {
         MAPPER_AddHandler(&GUI_Run, MK_c,MMODHOST, "gui", "Configuration tool", &item);
         item->set_text("Configuration tool");
 
@@ -4074,7 +4145,7 @@ static void GUI_StartUp() {
         LOG_MSG("SDL: Display number should be between 0 and %d, fallback to default display", numscreen);
         sdl.displayNumber = 0;
     }
-    std::string output=section->Get_string("output");
+    std::string output = configured_output;
 
 	if (output == "default") {
 		output=GetDefaultOutput();
@@ -4106,7 +4177,7 @@ static void GUI_StartUp() {
 
     if (sdl_xbrz.enable) {
         // xBRZ requirements
-        if ((output != "surface") && (output != "direct3d") && (output != "opengl") && (output != "openglhq")  && (output != "openglnb") && (output != "openglpp") && (output != "ttf") && (output != "gamelink"))
+        if ((output != "surface") && (output != "direct3d") && (output != "opengl") && (output != "openglhq")  && (output != "openglnb") && (output != "openglpp") && (output != "ttf") && (output != "gamelink") && (output != "terminal") && (output != "kitty"))
             output = "surface";
     }
 #endif
@@ -4119,6 +4190,9 @@ static void GUI_StartUp() {
 #endif
 #if !C_GAMELINK
        || output == "gamelink"
+#endif
+#if !C_TERMINAL
+       || output == "terminal" || output == "kitty"
 #endif
 #if !defined(USE_TTF)
        || output == "ttf"
@@ -4168,6 +4242,16 @@ static void GUI_StartUp() {
     else if (output == "gamelink")
     {
         OUTPUT_GAMELINK_Select();
+#endif
+#if C_TERMINAL
+    }
+    else if (output == "terminal")
+    {
+        OUTPUT_TERMINAL_Select();
+    }
+    else if (output == "kitty")
+    {
+        OUTPUT_KITTY_Select();
 #endif
 #if C_DIRECT3D
     }
@@ -4404,6 +4488,10 @@ void Mouse_AutoLock(bool enable) {
         return;
     }
 #endif // C_GAMELINK
+#if C_TERMINAL
+    if (IsTerminalOutput())
+        return;
+#endif
 
     sdl.mouse.autolock=enable;
     if (sdl.mouse.autoenable) sdl.mouse.requestlock=enable;
@@ -5921,6 +6009,9 @@ void GFX_Events() {
 #if C_GAMELINK
     if (sdl.desktop.type == SCREEN_GAMELINK) OUTPUT_GAMELINK_InputEvent();
 #endif
+#if C_TERMINAL
+    if (IsTerminalOutput()) OUTPUT_TERMINAL_PollInput();
+#endif
 
 #if (defined(WIN32) && !defined(HX_DOS) || defined(LINUX) && C_X11 || defined(MACOSX)) && (defined(C_SDL2) || defined(SDL_DOSBOX_X_SPECIAL))
    if(IS_PC98_ARCH) {
@@ -5933,13 +6024,20 @@ void GFX_Events() {
     }
 #endif
 
-    GFX_EventsMouse();
+    if (!IsTerminalOutput()) GFX_EventsMouse();
 
 #if C_EMSCRIPTEN
     emscripten_sleep(0);
 #endif
 
     while (SDL_PollEvent(&event)) {
+#if C_TERMINAL
+        // The terminal owns input while these backends are active.  SDL still
+        // has a hidden window for the rest of the SDL subsystems, but its
+        // synthetic focus, keyboard, and mouse events must not reach DOS.
+        if (IsTerminalOutput() && event.type != SDL_QUIT)
+            continue;
+#endif
 #if defined(C_SDL2)
         /* SDL2 hack: There seems to be a problem where calling the SetWindowSize function,
            even for the same size, still causes a resize event, and sometimes for no apparent
@@ -6846,6 +6944,9 @@ void SDL_SetupConfigSection() {
 #if C_GAMELINK
         "gamelink",
 #endif
+#if C_TERMINAL
+        "terminal", "kitty",
+#endif
 #if C_DIRECT3D
         "direct3d",
 #if defined(C_SDL2)
@@ -6862,7 +6963,7 @@ void SDL_SetupConfigSection() {
     Pint->SetBasic(true);
 
     Pstring = sdl_sec->Add_string("output", Property::Changeable::Always, "default");
-    Pstring->Set_help("What video system to use for output (surface = software (SDL_Surface); openglnb = OpenGL nearest; openglpp = OpenGL perfect; ttf = TrueType font output).");
+    Pstring->Set_help("What video system to use for output (surface = software (SDL_Surface); openglnb = OpenGL nearest; openglpp = OpenGL perfect; ttf = TrueType font output; terminal = ANSI half-block output and kitty = Kitty graphics protocol output when built with terminal support).");
     Pstring->Set_values(outputs);
     Pstring->SetBasic(true);
 
@@ -8507,6 +8608,9 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
 #if C_OPENGL
     OUTPUT_OPENGL_Initialize();
 #endif
+#if C_TERMINAL
+    OUTPUT_TERMINAL_Initialize();
+#endif
 #if C_DIRECT3D
     OUTPUT_DIRECT3D_Initialize();
 #endif
@@ -9350,7 +9454,23 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
         putenv(const_cast<char*>("SDL_DISABLE_LOCK_KEYS=1"));
         LOG(LOG_GUI,LOG_DEBUG)("SDL 1.2.14 hack: SDL_DISABLE_LOCK_KEYS=1");
 #endif
-        std::string videodriver = static_cast<Section_prop *>(control->GetSection("sdl"))->Get_string("videodriver");
+        Section_prop *sdl_properties =
+                static_cast<Section_prop *>(control->GetSection("sdl"));
+        std::string videodriver = sdl_properties->Get_string("videodriver");
+#if C_TERMINAL
+        const std::string configured_output = sdl_properties->Get_string("output");
+        const bool terminal_video_driver = configured_output == "terminal" ||
+                                           configured_output == "kitty";
+#if defined(LINUX)
+        const char *display = getenv("DISPLAY");
+        const char *wayland_display = getenv("WAYLAND_DISPLAY");
+        const bool terminal_needs_dummy = terminal_video_driver &&
+                                          (!display || !*display) &&
+                                          (!wayland_display || !*wayland_display);
+#else
+        const bool terminal_needs_dummy = false;
+#endif
+#endif
         if (videodriver.size()) {
             videodriver = "SDL_VIDEODRIVER="+videodriver;
             putenv((char *)videodriver.c_str());
@@ -9358,8 +9478,16 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
         else {
             const char* env_driver = getenv("SDL_VIDEODRIVER");
             if(!env_driver || !*env_driver) {
+#if C_TERMINAL
+                if (terminal_needs_dummy) {
+                    // Terminal output needs SDL but no host display server.
+                    putenv(const_cast<char *>("SDL_VIDEODRIVER=dummy"));
+                }
+                else
+#endif
+                {
 #if defined(LINUX)
-                putenv("SDL_VIDEODRIVER=x11"); // default to x11 (xwayland) on Linux
+                    putenv("SDL_VIDEODRIVER=x11"); // default to x11 (xwayland) on Linux
 #elif defined(WIN32)
                 /* hack: Encourage SDL to use windib if not otherwise specified */
 #if defined(C_SDL2)
@@ -9371,6 +9499,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
 #endif
                 sdl.using_windib = true;
 #endif
+                }
             }
 #if defined(WIN32) && defined(C_SDL2)
             /* HACK: WASAPI output on Windows 10 isn't working... */
@@ -9615,7 +9744,9 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
             /* Some extra SDL Functions */
             Section_prop* sdl_sec = static_cast<Section_prop*>(control->GetSection("sdl"));
 
-            if ((control->opt_fullscreen || sdl_sec->Get_bool("fullscreen")) && sdl.desktop.want_type != SCREEN_GAMELINK) {
+            if ((control->opt_fullscreen || sdl_sec->Get_bool("fullscreen")) &&
+                sdl.desktop.want_type != SCREEN_GAMELINK &&
+                !WantsTerminalOutput()) {
                 LOG(LOG_MISC, LOG_DEBUG)("Going fullscreen immediately, during startup");
 
 #if defined(WIN32)

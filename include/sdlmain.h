@@ -15,6 +15,7 @@
 #include "zipfile.h"
 
 #include <output/output_gamelink.h>
+#include <output/output_terminal.h>
 
 enum SCREEN_TYPES {
     SCREEN_SURFACE
@@ -24,6 +25,10 @@ enum SCREEN_TYPES {
 #endif
     ,SCREEN_TTF
     ,SCREEN_GAMELINK
+#if C_TERMINAL
+    ,SCREEN_TERMINAL
+    ,SCREEN_KITTY
+#endif
 #if C_DIRECT3D && defined(C_SDL2)
     ,SCREEN_DIRECT3D11
 #endif
@@ -147,6 +152,13 @@ struct SDL_Block {
         Bitu loadaddr;
     } gamelink;
 #endif // C_GAMELINK
+#if C_TERMINAL
+    struct {
+        Bitu pitch = 0;
+        void *framebuf = nullptr;
+        size_t framebuf_size = 0;
+    } terminal;
+#endif // C_TERMINAL
     struct {
         SDL_Surface * surface = NULL;
 #if (HAVE_DDRAW_H) && defined(WIN32)
